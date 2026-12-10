@@ -5,9 +5,10 @@ direct HTTP downloads. This replaces the yt-dlp-based approach with a simpler
 direct download method.
 """
 
+import os
 import re
-import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -160,60 +161,67 @@ class BeaconDownloader:
                 console.print(
                     "[yellow]⚠️  File missing from disk, re-downloading...[/yellow]"
                 )
-        # Fallback to filename check (for files downloaded before history was added)
-        elif output_file.exists():
+        # Fallback to filename check (for files downloaded before history was added).
+        # A zero-byte file is a truncated/corrupt leftover, never a valid download.
+        elif output_file.exists() and output_file.stat().st_size > 0:
             console.print(f"[green]✓ Video already exists: {output_file}[/green]")
             console.print(
                 "[dim]Tip: Run 'beacon-dl verify' to add existing files to history[/dim]"
             )
             return
+        elif output_file.exists():
+            console.print(
+                f"[yellow]⚠️  Existing file is empty/corrupt ({output_file}), re-downloading...[/yellow]"
+            )
 
         # Create temp directory
         temp_dir = Path("temp_dl")
         temp_dir.mkdir(exist_ok=True)
 
-        try:
-            # Download video
-            temp_video = temp_dir / "video.mp4"
-            console.print(f"\n[blue]==> Downloading video ({source.label})...[/blue]")
-            self._download_file(source.url, temp_video)
-
-            # Download subtitles
-            console.print(
-                f"\n[blue]==> Downloading {len(content.subtitles)} subtitle tracks...[/blue]"
-            )
-            subtitle_files = []
-            for sub in content.subtitles:
-                sub_file = temp_dir / f"subs.{sub.language}.{sub.label}.vtt"
-                console.print(f"  [dim]Downloading {sub.label}...[/dim]")
-                self._download_file(sub.url, sub_file, show_progress=False)
-                subtitle_files.append((sub_file, sub.language, sub.label))
-
-            # Merge with ffmpeg
-            console.print(f"\n[blue]==> Merging into {output_file}...[/blue]")
-            self._merge_files(temp_video, subtitle_files, output_file)
-
-            # Calculate SHA256 and record download
-            if content_id:
-                console.print("[dim]Calculating file checksum...[/dim]")
-                file_size = output_file.stat().st_size
-                sha256 = DownloadHistory.calculate_sha256(output_file)
-                history.record_download(
-                    content_id=content_id,
-                    slug=slug,
-                    title=content.metadata.title,
-                    filename=str(output_file),
-                    file_size=file_size,
-                    sha256=sha256,
+                console.print(
+                    f"\n[blue]==> Downloading {len(content.subtitles)} subtitle tracks...[/blue]"
                 )
-                console.print(f"[dim]SHA256: {sha256[:16]}...[/dim]")
+                subtitle_files = []
+                for sub in content.subtitles:
+                    sub_file = temp_dir / f"subs.{sub.language}.{sub.label}.vtt"
+                    console.print(f"  [dim]Downloading {sub.label}...[/dim]")
+                    self._download_file(sub.url, sub_file, show_progress=False)
+                    subtitle_files.append((sub_file, sub.language, sub.label))
 
-            console.print(f"[green]✓ Download complete: {output_file}[/green]")
+                console.print(f"\n[blue]==> Merging into {output_file}...[/blue]")
+                with tempfile.NamedTemporaryFile(
+                    dir=output_file.parent,
+                    prefix=f"{output_file.stem}.",
+                    suffix=f".part{output_file.suffix}",
+                    delete=False,
+                ) as part_handle:
+                    part_file = Path(part_handle.name)
+                self._merge_files(temp_video, subtitle_files, part_file)
+                if not part_file.exists() or part_file.stat().st_size == 0:
+                    raise DownloadError(
+                        f"Merged output is missing or empty, refusing to save: {output_file}"
+                    )
+                os.replace(part_file, output_file)
+                part_file = None
 
-        finally:
-            # Cleanup
-            if temp_dir.exists():
-                shutil.rmtree(temp_dir)
+                if content_id:
+                    console.print("[dim]Calculating file checksum...[/dim]")
+                    file_size = output_file.stat().st_size
+                    sha256 = DownloadHistory.calculate_sha256(output_file)
+                    history.record_download(
+                        content_id=content_id,
+                        slug=slug,
+                        title=content.metadata.title,
+                        filename=str(output_file),
+                        file_size=file_size,
+                        sha256=sha256,
+                    )
+                    console.print(f"[dim]SHA256: {sha256[:16]}...[/dim]")
+
+                console.print(f"[green]✓ Download complete: {output_file}[/green]")
+            finally:
+                if part_file is not None:
+                    part_file.unlink(missing_ok=True)
 
     def _extract_slug(self, url: str) -> str | None:
         """Extract content slug from URL."""
@@ -373,6 +381,18 @@ class BeaconDownloader:
                         for chunk in response.iter_bytes(chunk_size=65536):
                             f.write(chunk)
 
+                # Content-Length counts encoded bytes; httpx decodes transparently,
+                # so only compare for unencoded responses.
+                encoding = response.headers.get("content-encoding", "").lower()
+                if total_size > 0 and encoding in ("", "identity"):
+                    actual_size = dest.stat().st_size if dest.exists() else 0
+                    if actual_size != total_size:
+                        raise DownloadError(
+                            f"Incomplete download from {url}: "
+                            f"expected {total_size} bytes, got {actual_size}"
+                        )
+        except DownloadError:
+            raise
         except httpx.HTTPStatusError as e:
             raise DownloadError(
                 f"Download failed (HTTP {e.response.status_code}): {url}"
@@ -393,33 +413,41 @@ class BeaconDownloader:
             subtitle_files: List of (path, language_code, label) tuples
             output_path: Output file path
         """
-        cmd = ["ffmpeg", "-i", str(video_path)]
+        # Subtitle codec must be supported by the output container:
+        # mp4/mov only accept mov_text, webm accepts webvtt, mkv accepts srt.
+        suffix = output_path.suffix.lower()
+        if suffix in (".mp4", ".m4v", ".mov"):
+            subtitle_codec = "mov_text"
+        elif suffix == ".webm":
+            subtitle_codec = "webvtt"
+        else:
+            subtitle_codec = "srt"
 
         # Add subtitle inputs
         for sub_path, _, _ in subtitle_files:
             cmd.extend(["-i", str(sub_path)])
 
-        # Map video and audio from first input
-        cmd.extend(["-map", "0:v", "-map", "0:a"])
+        cmd.extend(["-map", "0:v", "-map", "0:a?"])
 
-        # Map each subtitle
         for i, _ in enumerate(subtitle_files):
             cmd.extend(["-map", str(i + 1)])
 
-        # Copy video and audio, convert subtitles to SRT
-        cmd.extend(["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"])
+        cmd.extend(["-c:v", "copy", "-c:a", "copy", "-c:s", subtitle_codec])
 
-        # Add language metadata for subtitles
         for i, (_, lang_code, _) in enumerate(subtitle_files):
             cmd.extend([f"-metadata:s:s:{i}", f"language={lang_code}"])
 
-        # Output options
-        cmd.extend([str(output_path), "-y", "-hide_banner", "-loglevel", "warning"])
+        cmd.append(str(output_path))
 
         try:
-            subprocess.run(cmd, check=True)
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
         except subprocess.CalledProcessError as e:
-            raise MergeError(f"FFmpeg merge failed: {e}") from e
+            detail = ((e.stderr or "") + (e.stdout or "")).strip()
+            raise MergeError(
+                f"FFmpeg merge failed (exit {e.returncode}): {detail[-500:]}"
+                if detail
+                else f"FFmpeg merge failed (exit {e.returncode})"
+            ) from e
         except FileNotFoundError as e:
             raise MergeError(
                 "FFmpeg not found. Please install ffmpeg: brew install ffmpeg (macOS) "

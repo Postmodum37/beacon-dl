@@ -1,7 +1,11 @@
 """Tests for downloader module."""
 
+import gzip
+import shutil
+import subprocess
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from src.beacon_dl.content import (
@@ -11,6 +15,7 @@ from src.beacon_dl.content import (
     VideoSource,
 )
 from src.beacon_dl.downloader import BeaconDownloader
+from src.beacon_dl.exceptions import DownloadError, MergeError
 
 pytestmark = pytest.mark.unit  # All tests in this module are unit tests
 
@@ -371,7 +376,7 @@ class TestDownloadFlow:
             tmp_path
             / "Critical.Role.S04E06.Knives.and.Thorns.1080p.BCTV.WEB-DL.AAC2.0.H.264-Pawsty.mkv"
         )
-        expected_file.touch()
+        expected_file.write_bytes(b"existing video content")
 
         # Process slug - should skip
         downloader.download_slug("c4-e006-knives-and-thorns")

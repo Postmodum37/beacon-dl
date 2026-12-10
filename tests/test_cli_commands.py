@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 from typer.testing import CliRunner
 
+from src.beacon_dl.exceptions import GraphQLError
 from src.beacon_dl.main import app
 
 pytestmark = pytest.mark.integration  # CLI tests are integration tests

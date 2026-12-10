@@ -147,16 +147,14 @@ class TestGraphQLClientSecurity:
             client.get_content_by_slug('test"; DROP TABLE')
 
     def test_get_latest_episode_validates_slug(self, tmp_path):
-        """Test that get_latest_episode handles invalid slugs gracefully."""
+        """Test that get_latest_episode rejects invalid slugs explicitly."""
         cookie_file = tmp_path / "cookies.txt"
         cookie_file.write_text("# Netscape HTTP Cookie File\n")
 
         client = BeaconGraphQL(cookie_file)
 
-        # get_latest_episode catches ValueError and returns None
-        # The validation happens in _get_collection_id, which is called internally
-        result = client.get_latest_episode('test"; query Evil')
-        assert result is None  # Invalid slug causes None return, not exception
+        with pytest.raises(ValidationError, match="Invalid"):
+            client.get_latest_episode('test"; query Evil')
 
 
 @pytest.mark.security

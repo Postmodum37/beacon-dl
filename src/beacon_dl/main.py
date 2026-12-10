@@ -45,21 +45,48 @@ app = typer.Typer(
     help="Beacon TV Downloader - Simplified direct download",
     invoke_without_command=True,
     no_args_is_help=False,
+    cls=RootGroup,
 )
 
 
 @app.callback(invoke_without_command=True)
 def default_callback(ctx: typer.Context) -> None:
     """Default to download command when no subcommand is provided."""
+    # Root-level download options (e.g. ``beacon-dl -u user -p pass``) are
+    # consumed here by the group. Apply credentials to settings for any
+    # subcommand, and stash the download-only options for download() to merge.
+    if username:
+        settings.beacon_username = username
+    if password:
+        settings.beacon_password = password
+    if ctx.invoked_subcommand not in (None, "download") and (
+        series is not None or retry or debug
+    ):
+        print_error(
+            "--series/--retry/--debug before a subcommand only apply to download; "
+            "place them after the subcommand name"
+        )
+        raise typer.Exit(code=2)
+    root_options = {
+        "username": username,
+        "password": password,
+        "series": series,
+        "retry": retry,
+        "debug": debug,
+    }
+    if isinstance(ctx.obj, dict):
+        ctx.obj.update(root_options)
+    else:
+        ctx.obj = root_options
     if ctx.invoked_subcommand is None:
-        # No subcommand provided - run download with defaults
         download(
+            ctx,
             url=None,
-            username=None,
-            password=None,
-            series=None,
-            retry=0,
-            debug=False,
+            username=username,
+            password=password,
+            series=series,
+            retry=retry,
+            debug=debug,
         )
 
 
@@ -97,6 +124,7 @@ def get_authenticated_cookie_file(
 
 @app.command()
 def download(
+    ctx: typer.Context,
     url: str | None = typer.Argument(
         None, help="Beacon TV URL to download (default: latest episode from Campaign 4)"
     ),
@@ -124,6 +152,14 @@ def download(
         beacon-dl https://beacon.tv/content/c4-e007  # Specific episode
         beacon-dl --retry 3                          # Retry up to 3 times on failure
     """
+    # Root-level options consumed by the group callback before a bare URL
+    # was routed here (e.g. ``beacon-dl -u user <URL>``).
+    if isinstance(ctx.obj, dict):
+        username = username or ctx.obj.get("username")
+        password = password or ctx.obj.get("password")
+        series = series or ctx.obj.get("series")
+        retry = retry or ctx.obj.get("retry") or 0
+        debug = debug or bool(ctx.obj.get("debug"))
     try:
         if debug:
             settings.debug = debug

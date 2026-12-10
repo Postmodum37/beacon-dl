@@ -6,6 +6,7 @@ Tests GraphQL queries, error handling, and data parsing.
 import httpx
 import pytest
 
+from src.beacon_dl.exceptions import GraphQLError
 from src.beacon_dl.graphql import BeaconGraphQL
 
 pytestmark = pytest.mark.unit  # All tests in this module are unit tests
@@ -155,24 +156,22 @@ class TestListSeries:
         assert series_list == []
 
     def test_list_series_graphql_error(self, httpx_mock, graphql_client):
-        """Test handling of GraphQL errors."""
+        """GraphQL errors raise instead of returning an empty list."""
         httpx_mock.add_response(
             method="POST",
             url="https://beacon.tv/api/graphql",
             json={"errors": [{"message": "Authentication required"}]},
         )
 
-        series_list = graphql_client.list_collections()
-
-        assert series_list == []
+        with pytest.raises(GraphQLError, match="Authentication required"):
+            graphql_client.list_collections()
 
     def test_list_series_http_error(self, httpx_mock, graphql_client):
-        """Test handling of HTTP errors."""
+        """HTTP/network errors raise instead of returning an empty list."""
         httpx_mock.add_exception(httpx.RequestError("Network error"))
 
-        series_list = graphql_client.list_collections()
-
-        assert series_list == []
+        with pytest.raises(GraphQLError):
+            graphql_client.list_collections()
 
 
 class TestGetLatestEpisode:
@@ -222,16 +221,15 @@ class TestGetLatestEpisode:
         assert episode is None
 
     def test_get_latest_episode_collection_not_found(self, httpx_mock, graphql_client):
-        """Test handling when collection doesn't exist."""
+        """Unknown collection raises GraphQLError, not a silent None."""
         httpx_mock.add_response(
             method="POST",
             url="https://beacon.tv/api/graphql",
             json={"data": {"Collections": {"docs": []}}},
         )
 
-        episode = graphql_client.get_latest_episode("nonexistent-series")
-
-        assert episode is None
+        with pytest.raises(GraphQLError, match="Collection not found"):
+            graphql_client.get_latest_episode("nonexistent-series")
 
 
 class TestGetContentBySlug:
@@ -440,23 +438,21 @@ class TestErrorHandling:
     """Test error handling across all methods."""
 
     def test_handles_network_timeout(self, httpx_mock, graphql_client):
-        """Test handling of network timeouts."""
+        """Network timeouts raise GraphQLError."""
         httpx_mock.add_exception(httpx.TimeoutException("Connection timed out"))
 
-        result = graphql_client.list_collections()
-
-        assert result == []
+        with pytest.raises(GraphQLError):
+            graphql_client.list_collections()
 
     def test_handles_connection_error(self, httpx_mock, graphql_client):
-        """Test handling of connection errors."""
+        """Connection errors raise GraphQLError."""
         httpx_mock.add_exception(httpx.ConnectError("Cannot connect to server"))
 
-        result = graphql_client.get_latest_episode("campaign-4")
-
-        assert result is None
+        with pytest.raises(GraphQLError):
+            graphql_client.get_latest_episode("campaign-4")
 
     def test_handles_malformed_json(self, httpx_mock, graphql_client):
-        """Test handling of malformed JSON responses."""
+        """Malformed JSON raises GraphQLError."""
         httpx_mock.add_response(
             method="POST",
             url="https://beacon.tv/api/graphql",
@@ -464,9 +460,8 @@ class TestErrorHandling:
             headers={"Content-Type": "application/json"},
         )
 
-        result = graphql_client.list_collections()
-
-        assert result == []
+        with pytest.raises(GraphQLError, match="not valid JSON"):
+            graphql_client.list_collections()
 
     def test_handles_missing_data_field(self, httpx_mock, graphql_client):
         """Test handling of responses missing expected 'data' field."""
@@ -479,3 +474,23 @@ class TestErrorHandling:
         result = graphql_client.get_latest_episode("campaign-4")
 
         assert result is None
+
+    def test_handles_null_data_field(self, httpx_mock, graphql_client):
+        """Explicit ``data: null`` is an empty result, not AttributeError."""
+        httpx_mock.add_response(
+            method="POST",
+            url="https://beacon.tv/api/graphql",
+            json={"data": None},
+        )
+
+        assert graphql_client.list_collections() == []
+
+    def test_handles_null_contents_field(self, httpx_mock, graphql_client):
+        """Explicit ``Contents: null`` is an empty result, not AttributeError."""
+        httpx_mock.add_response(
+            method="POST",
+            url="https://beacon.tv/api/graphql",
+            json={"data": {"Contents": None}},
+        )
+
+        assert graphql_client.get_latest_episode("campaign-4") is None
