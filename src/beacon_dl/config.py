@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,7 +16,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         populate_by_name=True,  # Allow both field names and aliases
-        secrets_dir="/run/secrets",  # Docker secrets support
+        # Docker secrets support, only when the directory exists (local/uv runs warn otherwise)
+        secrets_dir="/run/secrets" if Path("/run/secrets").exists() else None,
         extra="ignore",  # Ignore unknown environment variables
     )
 
@@ -135,5 +137,72 @@ class Settings(BaseSettings):
             raise ValueError("cookie_expiry_buffer_hours must be between 0 and 24")
         return v
 
+    # Storage paths. Existence is point-of-use only: none of these require
+    # the file/dir to exist at import/settings time, so `--help`, `config`
+    # and listing commands work before the target has been created. Parents
+    # are created at point of use (auth/history/downloader). Invalid values
+    # (suffix, existing file as download dir) still fail validation.
+    download_path: Path = Field(default=Path("."), validation_alias="DOWNLOAD_PATH")
+    cookie_path: Path = Field(
+        default=Path("beacon_cookies.txt"), validation_alias="COOKIE_PATH"
+    )
+    history_db_path: Path = Field(
+        default=Path(".beacon-dl-history.db"), validation_alias="HISTORY_DB_PATH"
+    )
+
+    @field_validator("download_path", mode="before")
+    @classmethod
+    def validate_download_path(cls, v: object) -> Path:
+        """Accept a not-yet-existing dir; reject an existing non-directory."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.exists() and not path.is_dir():
+            raise ValueError(
+                f'Invalid download path: "{path}". Path is not a directory.'
+            )
+        return path
+
+    @field_validator("cookie_path", mode="before")
+    @classmethod
+    def validate_cookie_path(cls, v: object) -> Path:
+        """Cookie file must be a .txt file; it need not exist yet."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.suffix != ".txt" or not path.name:
+            raise ValueError(
+                f'Invalid cookie filename: "{path.name}". Filename must end with ".txt" suffix.'
+            )
+        return path
+
+    @field_validator("history_db_path", mode="before")
+    @classmethod
+    def validate_history_db_path(cls, v: object) -> Path:
+        """History DB must end in .db; it need not exist yet."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.suffix != ".db" or not path.name:
+            raise ValueError(
+                f'Invalid history database filename: "{path.name}". '
+                'Filename must end with ".db" suffix.'
+            )
+        return path
+
 
 settings = Settings()
+
+
+def apply_settings_overrides(**overrides: object) -> Settings:
+    """Apply CLI overrides through Settings validators, never raw assignment.
+
+    Builds a fresh validated Settings from current values plus overrides,
+    then copies the validated fields onto the shared ``settings`` instance.
+    Raises pydantic.ValidationError on invalid input (e.g. cookie suffix).
+    """
+    active = {k: v for k, v in overrides.items() if v is not None}
+    if not active:
+        return settings
+    data: dict[str, object] = {
+        name: getattr(settings, name) for name in Settings.model_fields
+    }
+    data.update(active)
+    validated = Settings(**data)  # type: ignore[arg-type]
+    for name in Settings.model_fields:
+        setattr(settings, name, getattr(validated, name))
+    return settings

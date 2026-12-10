@@ -12,11 +12,12 @@ from enum import Enum
 from pathlib import Path
 
 import typer
+from pydantic import ValidationError
 from rich.table import Table
 from typer.core import TyperGroup
 
 from .auth import get_cookie_file
-from .config import settings
+from .config import apply_settings_overrides, settings
 from .content import get_video_content
 from .downloader import BeaconDownloader
 from .graphql import BeaconGraphQL
@@ -74,6 +75,23 @@ app = typer.Typer(
 )
 
 
+def _apply_path_options(
+    cookie_path: Path | None = None,
+    output_dir: Path | None = None,
+    history_db_path: Path | None = None,
+) -> None:
+    """Apply path CLI options through Settings validators (exit 2 if invalid)."""
+    try:
+        apply_settings_overrides(
+            cookie_path=cookie_path,
+            download_path=output_dir,
+            history_db_path=history_db_path,
+        )
+    except ValidationError as e:
+        print_error(str(e))
+        raise typer.Exit(code=2) from e
+
+
 @app.callback(invoke_without_command=True)
 def default_callback(
     ctx: typer.Context,
@@ -95,6 +113,20 @@ def default_callback(
     debug: bool = typer.Option(
         False, "--debug", help="Enable debug mode with verbose output"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "-o",
+        "--output-dir",
+        help="Output directory for downloads (default: DOWNLOAD_PATH)",
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """Default to download command when no subcommand is provided."""
     # Root-level download options (e.g. ``beacon-dl -u user -p pass``) are
@@ -104,11 +136,16 @@ def default_callback(
         settings.beacon_username = username
     if password:
         settings.beacon_password = password
+    _apply_path_options(
+        cookie_path=cookie_path,
+        output_dir=output_dir,
+        history_db_path=history_db_path,
+    )
     if ctx.invoked_subcommand not in (None, "download") and (
-        series is not None or retry or debug
+        series is not None or retry or debug or output_dir is not None
     ):
         print_error(
-            "--series/--retry/--debug before a subcommand only apply to download; "
+            "--series/--retry/--debug/--output-dir before a subcommand only apply to download; "
             "place them after the subcommand name"
         )
         raise typer.Exit(code=2)
@@ -118,6 +155,9 @@ def default_callback(
         "series": series,
         "retry": retry,
         "debug": debug,
+        "cookie_path": cookie_path,
+        "output_dir": output_dir,
+        "history_db_path": history_db_path,
     }
     if isinstance(ctx.obj, dict):
         ctx.obj.update(root_options)
@@ -132,6 +172,9 @@ def default_callback(
             series=series,
             retry=retry,
             debug=debug,
+            cookie_path=cookie_path,
+            output_dir=output_dir,
+            history_db_path=history_db_path,
         )
 
 
@@ -191,6 +234,20 @@ def download(
     debug: bool = typer.Option(
         False, "--debug", help="Enable debug mode with verbose output"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "-o",
+        "--output-dir",
+        help="Output directory for downloads (default: DOWNLOAD_PATH)",
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Download video from Beacon TV.
@@ -212,6 +269,12 @@ def download(
         series = series or ctx.obj.get("series")
         retry = retry or ctx.obj.get("retry") or 0
         debug = debug or bool(ctx.obj.get("debug"))
+        cookie_path = cookie_path or ctx.obj.get("cookie_path")
+        output_dir = output_dir or ctx.obj.get("output_dir")
+        history_db_path = history_db_path or ctx.obj.get("history_db_path")
+    _apply_path_options(
+        cookie_path=cookie_path, output_dir=output_dir, history_db_path=history_db_path
+    )
     try:
         if debug:
             settings.debug = debug
@@ -245,7 +308,11 @@ def download(
         console.print(f"URL: {url}")
 
         # Download with retry logic
-        downloader = BeaconDownloader(cookie_file)
+        downloader = BeaconDownloader(
+            cookie_file,
+            output_dir=settings.download_path,
+            history_db_path=settings.history_db_path,
+        )
 
         def on_retry(attempt: int, error: Exception, wait_time: float) -> None:
             print_warning(f"Attempt {attempt + 1} failed: {error}")
@@ -277,10 +344,14 @@ def list_series(
     password: str | None = typer.Option(
         None, "-p", "--password", help="Beacon TV Password"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
 ) -> None:
     """
     List all available series on Beacon TV.
     """
+    _apply_path_options(cookie_path=cookie_path)
     try:
         console.print("[bold blue]Available Series on Beacon TV[/bold blue]\n")
 
@@ -324,12 +395,16 @@ def list_episodes(
     password: str | None = typer.Option(
         None, "-p", "--password", help="Beacon TV Password"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
 ) -> None:
     """
     List all episodes in a series.
 
     Example: beacon-dl list-episodes campaign-4
     """
+    _apply_path_options(cookie_path=cookie_path)
     try:
         cookie_file = get_authenticated_cookie_file(username, password)
 
@@ -390,6 +465,9 @@ def search_content(
     password: str | None = typer.Option(
         None, "-p", "--password", help="Beacon TV Password"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
 ) -> None:
     """
     Search for episodes by title or description.
@@ -399,6 +477,7 @@ def search_content(
         beacon-dl search "dragon" --series campaign-4
         beacon-dl search "bells" --limit 20
     """
+    _apply_path_options(cookie_path=cookie_path)
     try:
         cookie_file = get_authenticated_cookie_file(username, password)
 
@@ -459,12 +538,21 @@ def check_new(
     password: str | None = typer.Option(
         None, "-p", "--password", help="Beacon TV Password"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Check for new episodes in a series.
 
     Example: beacon-dl check-new --series campaign-4
     """
+    _apply_path_options(cookie_path=cookie_path, history_db_path=history_db_path)
     try:
         console.print(f"[blue]Checking for new episodes in {series}...[/blue]")
 
@@ -532,6 +620,20 @@ def batch_download(
         None, "-p", "--password", help="Beacon TV Password"
     ),
     debug: bool = typer.Option(False, "--debug", help="Enable debug mode"),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "-o",
+        "--output-dir",
+        help="Output directory for downloads (default: DOWNLOAD_PATH)",
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Batch download multiple episodes from a series.
@@ -541,6 +643,9 @@ def batch_download(
         beacon-dl batch-download campaign-4 --start 1 --end 5  # Download episodes 1-5
         beacon-dl batch-download campaign-4 --retry 2    # Retry failed downloads twice
     """
+    _apply_path_options(
+        cookie_path=cookie_path, output_dir=output_dir, history_db_path=history_db_path
+    )
     try:
         if debug:
             settings.debug = debug
@@ -578,7 +683,11 @@ def batch_download(
             f"[green]Found {len(filtered_episodes)} episodes to download[/green]\n"
         )
 
-        downloader = BeaconDownloader(cookie_file)
+        downloader = BeaconDownloader(
+            cookie_file,
+            output_dir=settings.download_path,
+            history_db_path=settings.history_db_path,
+        )
         success_count = 0
         skipped_count = 0
         failed_count = 0
@@ -660,6 +769,11 @@ def show_history(
     output_format: OutputFormat = typer.Option(
         OutputFormat.table, "--format", "-f", help="Output format: table, json, csv"
     ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Show download history.
@@ -671,6 +785,7 @@ def show_history(
         beacon-dl history --format json > downloads.json
         beacon-dl history --format csv > downloads.csv
     """
+    _apply_path_options(history_db_path=history_db_path)
     try:
         history = DownloadHistory()
         downloads = history.list_downloads(limit=limit)
@@ -786,7 +901,22 @@ def show_history(
 
 
 @app.command("config")
-def show_config() -> None:
+def show_config(
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "-o",
+        "--output-dir",
+        help="Output directory for downloads (default: DOWNLOAD_PATH)",
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
+) -> None:
     """
     Show current configuration settings.
 
@@ -795,6 +925,9 @@ def show_config() -> None:
 
     Example: beacon-dl config
     """
+    _apply_path_options(
+        cookie_path=cookie_path, output_dir=output_dir, history_db_path=history_db_path
+    )
     console.print("[bold blue]Current Configuration[/bold blue]\n")
 
     table = Table(show_header=True, header_style="bold cyan")
@@ -820,6 +953,9 @@ def show_config() -> None:
             str(settings.cookie_expiry_buffer_hours),
             "COOKIE_EXPIRY_BUFFER_HOURS",
         ),
+        ("download_path", str(settings.download_path), "DOWNLOAD_PATH"),
+        ("cookie_path", str(settings.cookie_path), "COOKIE_PATH"),
+        ("history_db_path", str(settings.history_db_path), "HISTORY_DB_PATH"),
     ]
 
     for name, value, env_var in config_items:
@@ -849,6 +985,11 @@ def verify_files(
     status_filter: str | None = typer.Option(
         None, "--status", "-s", help="Filter by status (completed, failed)"
     ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Verify integrity of downloaded files.
@@ -862,6 +1003,7 @@ def verify_files(
         beacon-dl verify --filter c4        # Only Campaign 4 episodes
         beacon-dl verify --status completed # Only completed downloads
     """
+    _apply_path_options(history_db_path=history_db_path)
     try:
         history = DownloadHistory()
         downloads = history.list_downloads(limit=1000)
@@ -900,6 +1042,10 @@ def verify_files(
 
         for dl in downloads:
             file_path = Path(dl.filename)
+            if not file_path.exists():
+                candidate = settings.download_path / file_path.name
+                if candidate.exists():
+                    file_path = candidate
 
             if not file_path.exists():
                 print_error(f"MISSING: {dl.filename}")
@@ -948,6 +1094,11 @@ def verify_files(
 @app.command("clear-history")
 def clear_history(
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation prompt"),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Clear all download history.
@@ -955,6 +1106,7 @@ def clear_history(
     This removes all records from the history database but does not
     delete any downloaded files.
     """
+    _apply_path_options(history_db_path=history_db_path)
     try:
         history = DownloadHistory()
         count = history.count_downloads()
@@ -995,6 +1147,11 @@ def rename_files(
         "--pattern",
         help="Glob pattern for files to consider",
     ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Rename existing files to current scene-style naming schema.
@@ -1017,6 +1174,7 @@ def rename_files(
     """
     from .constants import COLLECTION_DISPLAY_NAMES, SERVICE_TAG
 
+    _apply_path_options(history_db_path=history_db_path)
     try:
         console.print("[bold blue]File Renaming Tool[/bold blue]\n")
 
@@ -1159,6 +1317,14 @@ def show_info(
     password: str | None = typer.Option(
         None, "-p", "--password", help="Beacon TV Password"
     ),
+    cookie_path: Path | None = typer.Option(
+        None, "-c", "--cookie-path", help="Path to cookie file (default: COOKIE_PATH)"
+    ),
+    history_db_path: Path | None = typer.Option(
+        None,
+        "--history-db-path",
+        help="Path to history database (default: HISTORY_DB_PATH)",
+    ),
 ) -> None:
     """
     Show detailed information about an episode.
@@ -1170,6 +1336,7 @@ def show_info(
         beacon-dl info https://beacon.tv/content/c4-e007-on-the-scent
         beacon-dl info --series campaign-4 --episode 7
     """
+    _apply_path_options(cookie_path=cookie_path, history_db_path=history_db_path)
     try:
         # Get authenticated cookie file (once, up front)
         cookie_file = get_authenticated_cookie_file(username, password)

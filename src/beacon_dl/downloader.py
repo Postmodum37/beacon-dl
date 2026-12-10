@@ -46,13 +46,28 @@ class BeaconDownloader:
         ...     downloader.download_slug("c4-e007-on-the-scent")
     """
 
-    def __init__(self, cookie_file: Path):
+    def __init__(
+        self,
+        cookie_file: Path,
+        output_dir: Path | None = None,
+        history_db_path: Path | None = None,
+    ):
         """Initialize downloader.
 
         Args:
             cookie_file: Path to Netscape format cookie file for authentication
+            output_dir: Output directory (default: settings.download_path).
+            history_db_path: History DB (default: settings.history_db_path).
         """
         self.cookie_file = cookie_file
+        self.output_dir = (
+            Path(output_dir) if output_dir is not None else settings.download_path
+        )
+        if self.output_dir.exists() and not self.output_dir.is_dir():
+            raise ValidationError(f"Output path is not a directory: {self.output_dir}")
+        self.history_db_path = (
+            Path(history_db_path) if history_db_path is not None else None
+        )
         self.client = httpx.Client(
             timeout=DEFAULT_TIMEOUT,
             transport=DEFAULT_TRANSPORT,
@@ -110,7 +125,7 @@ class BeaconDownloader:
             raise ContentNotFoundError(f"Failed to get video content for slug: {slug}")
 
         # Initialize download history
-        history = DownloadHistory()
+        history = DownloadHistory(self.history_db_path)
         content_id = content.metadata.id
 
         # Display info
@@ -138,7 +153,7 @@ class BeaconDownloader:
 
         # Generate output filename
         output_name = self._generate_filename(content, source)
-        output_file = Path(f"{output_name}.{settings.container_format}")
+        output_file = self.output_dir / f"{output_name}.{settings.container_format}"
 
         console.print(f"[green]Output:[/green] {output_file}")
 
@@ -178,6 +193,8 @@ class BeaconDownloader:
         # can never wipe (or be wiped by) another run's files.
         with tempfile.TemporaryDirectory(prefix="beacon-dl-") as temp_dir_str:
             temp_dir = Path(temp_dir_str)
+            # Point of use: create output dir (incl. DOWNLOAD_PATH parents) here.
+            self.output_dir.mkdir(parents=True, exist_ok=True)
             # Atomic output: merge into a unique part file in the destination
             # directory, then os.replace() onto the final name only on success.
             part_file: Path | None = None
@@ -222,7 +239,7 @@ class BeaconDownloader:
                         content_id=content_id,
                         slug=slug,
                         title=content.metadata.title,
-                        filename=str(output_file),
+                        filename=output_file.name,
                         file_size=file_size,
                         sha256=sha256,
                     )
