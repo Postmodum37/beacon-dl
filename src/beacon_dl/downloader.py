@@ -174,9 +174,19 @@ class BeaconDownloader:
                 f"[yellow]⚠️  Existing file is empty/corrupt ({output_file}), re-downloading...[/yellow]"
             )
 
-        # Create temp directory
-        temp_dir = Path("temp_dl")
-        temp_dir.mkdir(exist_ok=True)
+        # Isolated per-download temp directory: concurrent or aborted runs
+        # can never wipe (or be wiped by) another run's files.
+        with tempfile.TemporaryDirectory(prefix="beacon-dl-") as temp_dir_str:
+            temp_dir = Path(temp_dir_str)
+            # Atomic output: merge into a unique part file in the destination
+            # directory, then os.replace() onto the final name only on success.
+            part_file: Path | None = None
+            try:
+                temp_video = temp_dir / "video.mp4"
+                console.print(
+                    f"\n[blue]==> Downloading video ({source.label})...[/blue]"
+                )
+                self._download_file(source.url, temp_video)
 
                 console.print(
                     f"\n[blue]==> Downloading {len(content.subtitles)} subtitle tracks...[/blue]"
@@ -423,7 +433,18 @@ class BeaconDownloader:
         else:
             subtitle_codec = "srt"
 
-        # Add subtitle inputs
+        # Global options (-y, -hide_banner, -loglevel) must precede inputs;
+        # the output path must be last.
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-i",
+            str(video_path),
+        ]
+
         for sub_path, _, _ in subtitle_files:
             cmd.extend(["-i", str(sub_path)])
 

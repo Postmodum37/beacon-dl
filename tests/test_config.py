@@ -159,7 +159,17 @@ class TestContainerFormatValidation:
             ("flv", "flv"),
             ("m4v", "m4v"),
         ],
-        ids=["mkv", "mkv_upper", "mp4", "mp4_upper", "avi", "mov", "webm", "flv", "m4v"],
+        ids=[
+            "mkv",
+            "mkv_upper",
+            "mp4",
+            "mp4_upper",
+            "avi",
+            "mov",
+            "webm",
+            "flv",
+            "m4v",
+        ],
     )
     def test_valid_container_formats(self, format_value, expected):
         """Test valid container formats are accepted and lowercased."""

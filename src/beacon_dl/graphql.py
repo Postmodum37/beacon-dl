@@ -189,6 +189,10 @@ class BeaconGraphQL:
         except httpx.RequestError as e:
             raise GraphQLError(f"GraphQL request failed: {e}") from e
 
+        if not isinstance(data, dict):
+            raise GraphQLError(
+                f"GraphQL response was not a JSON object: {type(data).__name__}"
+            )
         # Check for GraphQL errors
         if "errors" in data:
             errors = data["errors"]

@@ -333,7 +333,8 @@ class TestRenameCommand:
 
         # Verify the file was renamed to new scene format
         new_file = (
-            tmp_path / "Critical.Role.S04E06.Test.1080p.BCTV.WEB-DL.AAC2.0.H.264-Pawsty.mkv"
+            tmp_path
+            / "Critical.Role.S04E06.Test.1080p.BCTV.WEB-DL.AAC2.0.H.264-Pawsty.mkv"
         )
         assert new_file.exists()
         assert not old_file.exists()
@@ -344,7 +345,8 @@ class TestRenameCommand:
         old_file = tmp_path / "Campaign.4.S04E06.Test.1080p.WEB-DL.AAC2.0.H.264.mkv"
         old_file.touch()
         new_file = (
-            tmp_path / "Critical.Role.S04E06.Test.1080p.BCTV.WEB-DL.AAC2.0.H.264-Pawsty.mkv"
+            tmp_path
+            / "Critical.Role.S04E06.Test.1080p.BCTV.WEB-DL.AAC2.0.H.264-Pawsty.mkv"
         )
         new_file.touch()
 
@@ -577,3 +579,108 @@ class TestCommandHelp:
 
         assert result.exit_code == 0
         assert "Usage:" in result.stdout or "usage:" in result.stdout.lower()
+
+
+class TestRootDownloadInvocation:
+    """Documented root invocations: ``beacon-dl -u/-p`` and bare URL."""
+
+    def _mock_latest(self, mock_graphql_client):
+        mock_graphql_client.get_latest_episode.return_value = {
+            "slug": "latest-episode",
+            "title": "Latest Episode",
+        }
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_short_credentials_download_latest(
+        self, mock_downloader, mock_graphql_client, mock_cookie_file
+    ):
+        self._mock_latest(mock_graphql_client)
+        result = runner.invoke(app, ["-u", "user@example.com", "-p", "secret"])
+        assert result.exit_code == 0, result.output
+        mock_graphql_client.get_latest_episode.assert_called_once()
+        mock_downloader.return_value.download_url.assert_called_once_with(
+            "https://beacon.tv/content/latest-episode"
+        )
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_long_credentials_download_latest(
+        self, mock_downloader, mock_graphql_client, mock_cookie_file
+    ):
+        self._mock_latest(mock_graphql_client)
+        result = runner.invoke(
+            app, ["--username", "user@example.com", "--password", "secret"]
+        )
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once()
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_no_args_downloads_latest(
+        self, mock_downloader, mock_graphql_client, mock_cookie_file
+    ):
+        self._mock_latest(mock_graphql_client)
+        result = runner.invoke(app, [])
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once()
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_bare_url(self, mock_downloader, mock_cookie_file):
+        url = "https://beacon.tv/content/c4-e007-on-the-scent"
+        result = runner.invoke(app, [url])
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once_with(url)
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_bare_url_with_credentials_after(
+        self, mock_downloader, mock_cookie_file
+    ):
+        url = "https://beacon.tv/content/c4-e007-on-the-scent"
+        result = runner.invoke(app, [url, "-u", "user@example.com", "-p", "secret"])
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once_with(url)
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_credentials_before_url(self, mock_downloader, mock_cookie_file):
+        url = "https://beacon.tv/content/c4-e007-on-the-scent"
+        result = runner.invoke(app, ["-u", "user@example.com", "-p", "secret", url])
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once_with(url)
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_download_subcommand_short_credentials(
+        self, mock_downloader, mock_graphql_client, mock_cookie_file
+    ):
+        self._mock_latest(mock_graphql_client)
+        result = runner.invoke(
+            app, ["download", "-u", "user@example.com", "-p", "secret"]
+        )
+        assert result.exit_code == 0, result.output
+        mock_downloader.return_value.download_url.assert_called_once()
+
+    def test_unknown_command_still_errors(self, mock_cookie_file):
+        result = runner.invoke(app, ["bogus-command"])
+        assert result.exit_code != 0
+
+    def test_list_series_graphql_error_exits_nonzero(
+        self, mock_graphql_client, mock_cookie_file
+    ):
+        mock_graphql_client.list_collections.side_effect = GraphQLError(
+            "GraphQL errors: Authentication required"
+        )
+        result = runner.invoke(app, ["list-series"])
+        assert result.exit_code == 1
+
+    @patch("src.beacon_dl.main.BeaconDownloader")
+    def test_root_latest_graphql_error_exits_nonzero(
+        self, mock_downloader, mock_graphql_client, mock_cookie_file
+    ):
+        mock_graphql_client.get_latest_episode.side_effect = GraphQLError(
+            "GraphQL request failed (HTTP 500)"
+        )
+        result = runner.invoke(app, ["-u", "user@example.com", "-p", "secret"])
+        assert result.exit_code == 1
+        mock_downloader.return_value.download_url.assert_not_called()
+
+    def test_root_series_before_other_subcommand_rejected(self, mock_cookie_file):
+        result = runner.invoke(app, ["--series", "exandria-unlimited", "check-new"])
+        assert result.exit_code == 2
+        assert "--series" in result.output or "before a subcommand" in result.output
