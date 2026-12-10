@@ -277,9 +277,7 @@ class TestExtractCollectionName:
 
     def test_extract_collection_reference(self):
         """Test extraction when collection is an Apollo reference."""
-        content_data = {
-            "primaryCollection": {"__ref": "Collection:campaign-4"}
-        }
+        content_data = {"primaryCollection": {"__ref": "Collection:campaign-4"}}
         apollo = {
             "Collection:campaign-4": {
                 "name": "Campaign 4",
@@ -305,9 +303,7 @@ class TestExtractCollectionName:
 
     def test_extract_missing_reference(self):
         """Test extraction when Apollo reference is missing."""
-        content_data = {
-            "primaryCollection": {"__ref": "Collection:missing"}
-        }
+        content_data = {"primaryCollection": {"__ref": "Collection:missing"}}
         apollo = {}
         result = _extract_collection_name(content_data, apollo)
         assert result is None
@@ -382,7 +378,9 @@ class TestParseNextData:
 
     def test_parse_invalid_json(self):
         """Test parsing HTML with invalid JSON."""
-        html = '<script id="__NEXT_DATA__" type="application/json">{invalid json}</script>'
+        html = (
+            '<script id="__NEXT_DATA__" type="application/json">{invalid json}</script>'
+        )
         result = parse_next_data(html)
         assert result is None
 
@@ -403,7 +401,9 @@ class TestFetchContentPage:
 
     def test_fetch_success(self, mock_cookie_file, httpx_mock):
         """Test successful content page fetch."""
-        html_content = '<html><script id="__NEXT_DATA__">{"test":"data"}</script></html>'
+        html_content = (
+            '<html><script id="__NEXT_DATA__">{"test":"data"}</script></html>'
+        )
         httpx_mock.add_response(
             url="https://beacon.tv/content/test-slug",
             text=html_content,
@@ -625,11 +625,7 @@ class TestExtractVideoContent:
                             "id": "test-123",
                             "title": "Test",
                             "slug": "test-slug",
-                            "contentVideo": {
-                                "video": {
-                                    "videoData": "{invalid json}"
-                                }
-                            },
+                            "contentVideo": {"video": {"videoData": "{invalid json}"}},
                         }
                     }
                 }
@@ -649,9 +645,7 @@ class TestExtractVideoContent:
                             "title": "Test",
                             "slug": "test-slug",
                             "contentVideo": {
-                                "video": {
-                                    "videoData": json.dumps({"playlist": []})
-                                }
+                                "video": {"videoData": json.dumps({"playlist": []})}
                             },
                         }
                     }

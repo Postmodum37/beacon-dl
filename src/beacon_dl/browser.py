@@ -98,7 +98,9 @@ def ensure_chromium_installed() -> bool:
         # Check if new version was installed
         versions_after = set()
         if cache_dir.exists():
-            versions_after = {d.name for d in cache_dir.glob("chromium_headless_shell-*")}
+            versions_after = {
+                d.name for d in cache_dir.glob("chromium_headless_shell-*")
+            }
 
         new_versions = versions_after - versions_before
         if new_versions:
@@ -106,6 +108,7 @@ def ensure_chromium_installed() -> bool:
             profile_dir = Path("playwright_profile")
             if profile_dir.exists():
                 import shutil
+
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 console.print("[dim]Cleared stale browser profile[/dim]")
 

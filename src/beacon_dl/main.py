@@ -13,6 +13,7 @@ from pathlib import Path
 
 import typer
 from rich.table import Table
+from typer.core import TyperGroup
 
 from .auth import get_cookie_file
 from .config import settings
@@ -41,25 +42,96 @@ class OutputFormat(str, Enum):
     csv = "csv"
 
 
+class RootGroup(TyperGroup):
+    """Group that routes a bare URL argument to the download command.
+
+    Documented root invocations like ``beacon-dl https://beacon.tv/content/<slug>``
+    have no subcommand token, so click would otherwise report "No such command".
+    """
+
+    def resolve_command(self, ctx, args):  # type: ignore[override]
+        if args:
+            first = args[0]
+            is_download_shorthand = (
+                first.startswith("-") or "://" in first or "beacon.tv" in first
+            )
+            if (
+                first not in self.commands
+                and first not in ("--help", "-h")
+                and is_download_shorthand
+            ):
+                download_cmd = self.get_command(ctx, "download")
+                if download_cmd is not None:
+                    return "download", download_cmd, args
+        return super().resolve_command(ctx, args)
+
+
 app = typer.Typer(
     help="Beacon TV Downloader - Simplified direct download",
     invoke_without_command=True,
     no_args_is_help=False,
+    cls=RootGroup,
 )
 
 
 @app.callback(invoke_without_command=True)
-def default_callback(ctx: typer.Context) -> None:
+def default_callback(
+    ctx: typer.Context,
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
+    series: str | None = typer.Option(
+        None, help="Series slug to fetch latest episode from (default: campaign-4)"
+    ),
+    retry: int = typer.Option(
+        0,
+        "--retry",
+        "-r",
+        help="Number of retry attempts on failure (with exponential backoff)",
+    ),
+    debug: bool = typer.Option(
+        False, "--debug", help="Enable debug mode with verbose output"
+    ),
+) -> None:
     """Default to download command when no subcommand is provided."""
+    # Root-level download options (e.g. ``beacon-dl -u user -p pass``) are
+    # consumed here by the group. Apply credentials to settings for any
+    # subcommand, and stash the download-only options for download() to merge.
+    if username:
+        settings.beacon_username = username
+    if password:
+        settings.beacon_password = password
+    if ctx.invoked_subcommand not in (None, "download") and (
+        series is not None or retry or debug
+    ):
+        print_error(
+            "--series/--retry/--debug before a subcommand only apply to download; "
+            "place them after the subcommand name"
+        )
+        raise typer.Exit(code=2)
+    root_options = {
+        "username": username,
+        "password": password,
+        "series": series,
+        "retry": retry,
+        "debug": debug,
+    }
+    if isinstance(ctx.obj, dict):
+        ctx.obj.update(root_options)
+    else:
+        ctx.obj = root_options
     if ctx.invoked_subcommand is None:
-        # No subcommand provided - run download with defaults
         download(
+            ctx,
             url=None,
-            username=None,
-            password=None,
-            series=None,
-            retry=0,
-            debug=False,
+            username=username,
+            password=password,
+            series=series,
+            retry=retry,
+            debug=debug,
         )
 
 
@@ -97,16 +169,24 @@ def get_authenticated_cookie_file(
 
 @app.command()
 def download(
+    ctx: typer.Context,
     url: str | None = typer.Argument(
         None, help="Beacon TV URL to download (default: latest episode from Campaign 4)"
     ),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
     series: str | None = typer.Option(
         None, help="Series slug to fetch latest episode from (default: campaign-4)"
     ),
     retry: int = typer.Option(
-        0, "--retry", "-r", help="Number of retry attempts on failure (with exponential backoff)"
+        0,
+        "--retry",
+        "-r",
+        help="Number of retry attempts on failure (with exponential backoff)",
     ),
     debug: bool = typer.Option(
         False, "--debug", help="Enable debug mode with verbose output"
@@ -124,6 +204,14 @@ def download(
         beacon-dl https://beacon.tv/content/c4-e007  # Specific episode
         beacon-dl --retry 3                          # Retry up to 3 times on failure
     """
+    # Root-level options consumed by the group callback before a bare URL
+    # was routed here (e.g. ``beacon-dl -u user <URL>``).
+    if isinstance(ctx.obj, dict):
+        username = username or ctx.obj.get("username")
+        password = password or ctx.obj.get("password")
+        series = series or ctx.obj.get("series")
+        retry = retry or ctx.obj.get("retry") or 0
+        debug = debug or bool(ctx.obj.get("debug"))
     try:
         if debug:
             settings.debug = debug
@@ -183,8 +271,12 @@ def download(
 
 @app.command("list-series")
 def list_series(
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
 ) -> None:
     """
     List all available series on Beacon TV.
@@ -226,8 +318,12 @@ def list_series(
 @app.command("list-episodes")
 def list_episodes(
     series: str = typer.Argument(..., help="Series slug (e.g., campaign-4)"),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
 ) -> None:
     """
     List all episodes in a series.
@@ -288,8 +384,12 @@ def search_content(
         None, "--series", "-s", help="Filter by series slug (e.g., campaign-4)"
     ),
     limit: int = typer.Option(10, "--limit", "-n", help="Maximum results to show"),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
 ) -> None:
     """
     Search for episodes by title or description.
@@ -353,8 +453,12 @@ def check_new(
     series: str = typer.Option(
         "campaign-4", help="Series slug to check (default: campaign-4)"
     ),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
 ) -> None:
     """
     Check for new episodes in a series.
@@ -389,12 +493,10 @@ def check_new(
 
         # Check if already downloaded
         history = DownloadHistory()
-        existing = history.get_download_by_slug(latest['slug'])
+        existing = history.get_download_by_slug(latest["slug"])
 
         if existing:
-            console.print(
-                f"\n[green]✓ Already downloaded:[/green] {existing.filename}"
-            )
+            console.print(f"\n[green]✓ Already downloaded:[/green] {existing.filename}")
         else:
             console.print("\n[dim]To download:[/dim]")
             console.print(f"  beacon-dl https://beacon.tv/content/{latest['slug']}")
@@ -418,10 +520,17 @@ def batch_download(
         None, "--end", "-e", help="End episode number (default: all)"
     ),
     retry: int = typer.Option(
-        0, "--retry", "-r", help="Number of retry attempts per episode (with exponential backoff)"
+        0,
+        "--retry",
+        "-r",
+        help="Number of retry attempts per episode (with exponential backoff)",
     ),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
     debug: bool = typer.Option(False, "--debug", help="Enable debug mode"),
 ) -> None:
     """
@@ -491,14 +600,17 @@ def batch_download(
                     break
                 except Exception as e:
                     # Check if it was skipped (already downloaded)
-                    if "Already downloaded" in str(e) or "already exists" in str(e).lower():
+                    if (
+                        "Already downloaded" in str(e)
+                        or "already exists" in str(e).lower()
+                    ):
                         skipped_count += 1
                         last_error = None
                         break
 
                     last_error = e
                     if attempt < retry:
-                        wait_time = 2 ** attempt
+                        wait_time = 2**attempt
                         print_warning(f"Attempt {attempt + 1} failed: {e}")
                         console.print(f"[dim]Retrying in {wait_time}s...[/dim]")
                         time.sleep(wait_time)
@@ -506,7 +618,7 @@ def batch_download(
             if last_error:
                 print_error(f"Failed to download: {last_error}")
                 failed_count += 1
-                failed_episodes.append(episode['title'])
+                failed_episodes.append(episode["title"])
 
                 if settings.debug:
                     console.print_exception()
@@ -522,7 +634,9 @@ def batch_download(
         console.print("\n[bold]Download Summary:[/bold]")
         console.print(f"  [green]✓ Downloaded: {success_count}[/green]")
         if skipped_count > 0:
-            console.print(f"  [dim]⊘ Skipped (already downloaded): {skipped_count}[/dim]")
+            console.print(
+                f"  [dim]⊘ Skipped (already downloaded): {skipped_count}[/dim]"
+            )
         if failed_count > 0:
             console.print(f"  [red]✗ Failed: {failed_count}[/red]")
             for title in failed_episodes:
@@ -594,11 +708,29 @@ def show_history(
         if output_format == OutputFormat.csv:
             writer = csv.writer(sys.stdout)
             writer.writerow(
-                ["content_id", "slug", "title", "filename", "file_size", "sha256", "downloaded_at", "status"]
+                [
+                    "content_id",
+                    "slug",
+                    "title",
+                    "filename",
+                    "file_size",
+                    "sha256",
+                    "downloaded_at",
+                    "status",
+                ]
             )
             for dl in downloads:
                 writer.writerow(
-                    [dl.content_id, dl.slug, dl.title, dl.filename, dl.file_size, dl.sha256, dl.downloaded_at, dl.status]
+                    [
+                        dl.content_id,
+                        dl.slug,
+                        dl.title,
+                        dl.filename,
+                        dl.file_size,
+                        dl.sha256,
+                        dl.downloaded_at,
+                        dl.status,
+                    ]
                 )
             return
 
@@ -618,11 +750,15 @@ def show_history(
             episode_str = "-"
             match = re.match(r"C(\d+)\s+E(\d+)", dl.title)
             if match:
-                episode_str = format_episode_code(int(match.group(1)), int(match.group(2)))
+                episode_str = format_episode_code(
+                    int(match.group(1)), int(match.group(2))
+                )
             else:
                 match = re.match(r"S(\d+)E(\d+)", dl.title)
                 if match:
-                    episode_str = format_episode_code(int(match.group(1)), int(match.group(2)))
+                    episode_str = format_episode_code(
+                        int(match.group(1)), int(match.group(2))
+                    )
 
             # Format file size
             size_str = format_file_size(dl.file_size) if dl.file_size else "?"
@@ -672,10 +808,18 @@ def show_config() -> None:
         ("source_type", settings.source_type, "SOURCE_TYPE"),
         ("container_format", settings.container_format, "CONTAINER_FORMAT"),
         ("default_audio_codec", settings.default_audio_codec, "DEFAULT_AUDIO_CODEC"),
-        ("default_audio_channels", settings.default_audio_channels, "DEFAULT_AUDIO_CHANNELS"),
+        (
+            "default_audio_channels",
+            settings.default_audio_channels,
+            "DEFAULT_AUDIO_CHANNELS",
+        ),
         ("default_video_codec", settings.default_video_codec, "DEFAULT_VIDEO_CODEC"),
         ("debug", str(settings.debug), "DEBUG"),
-        ("cookie_expiry_buffer_hours", str(settings.cookie_expiry_buffer_hours), "COOKIE_EXPIRY_BUFFER_HOURS"),
+        (
+            "cookie_expiry_buffer_hours",
+            str(settings.cookie_expiry_buffer_hours),
+            "COOKIE_EXPIRY_BUFFER_HOURS",
+        ),
     ]
 
     for name, value, env_var in config_items:
@@ -736,7 +880,9 @@ def verify_files(
 
         # Apply filters
         if slug_filter:
-            downloads = [dl for dl in downloads if slug_filter.lower() in dl.slug.lower()]
+            downloads = [
+                dl for dl in downloads if slug_filter.lower() in dl.slug.lower()
+            ]
             if not downloads:
                 print_warning(f"No downloads matching filter: {slug_filter}")
                 return
@@ -1007,8 +1153,12 @@ def show_info(
     episode: int | None = typer.Option(
         None, "--episode", "-e", help="Episode number (use with --series)"
     ),
-    username: str | None = typer.Option(None, help="Beacon TV Username"),
-    password: str | None = typer.Option(None, help="Beacon TV Password"),
+    username: str | None = typer.Option(
+        None, "-u", "--username", help="Beacon TV Username"
+    ),
+    password: str | None = typer.Option(
+        None, "-p", "--password", help="Beacon TV Password"
+    ),
 ) -> None:
     """
     Show detailed information about an episode.
@@ -1033,10 +1183,7 @@ def show_info(
             episodes = client.get_series_episodes(series)
 
             # Find matching episode
-            matching = [
-                ep for ep in episodes
-                if ep.get("episodeNumber") == episode
-            ]
+            matching = [ep for ep in episodes if ep.get("episodeNumber") == episode]
             if not matching:
                 print_error(f"Episode {episode} not found in series: {series}")
                 raise typer.Exit(code=1)

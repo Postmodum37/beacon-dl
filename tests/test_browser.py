@@ -42,17 +42,13 @@ class TestIsChromiumInstalled:
 
     def test_chromium_not_installed_empty_cache(self, tmp_path):
         """Test returns False when cache dir is empty."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
             assert not is_chromium_installed()
 
     def test_chromium_not_installed_no_cache(self, tmp_path):
         """Test returns False when cache dir doesn't exist."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path / "nonexistent"
             assert not is_chromium_installed()
 
@@ -61,9 +57,7 @@ class TestIsChromiumInstalled:
         # Playwright 1.49+ uses chromium_headless_shell for headless mode
         (tmp_path / "chromium-1120").mkdir()
 
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
             assert not is_chromium_installed()
 
@@ -71,9 +65,7 @@ class TestIsChromiumInstalled:
         """Test returns False when only headless shell exists but not chromium."""
         (tmp_path / "chromium_headless_shell-1120").mkdir()
 
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
             assert not is_chromium_installed()
 
@@ -83,9 +75,7 @@ class TestIsChromiumInstalled:
         (tmp_path / "chromium-1120").mkdir()
         (tmp_path / "chromium_headless_shell-1120").mkdir()
 
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
             assert is_chromium_installed()
 
@@ -96,9 +86,7 @@ class TestIsChromiumInstalled:
         (tmp_path / "chromium_headless_shell-1119").mkdir()
         (tmp_path / "chromium_headless_shell-1120").mkdir()
 
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
             assert is_chromium_installed()
 
@@ -111,9 +99,7 @@ class TestEnsureChromiumInstalled:
         (tmp_path / "chromium-1120").mkdir()
         (tmp_path / "chromium_headless_shell-1120").mkdir()
 
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
 
             with patch("beacon_dl.browser.subprocess.run") as mock_run:
@@ -126,9 +112,7 @@ class TestEnsureChromiumInstalled:
 
     def test_installs_if_missing(self, tmp_path):
         """Test runs installation when chromium is missing."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
 
             with patch("beacon_dl.browser.subprocess.run") as mock_run:
@@ -144,9 +128,7 @@ class TestEnsureChromiumInstalled:
 
     def test_raises_on_install_failure(self, tmp_path):
         """Test raises RuntimeError when installation fails."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
 
             with patch("beacon_dl.browser.subprocess.run") as mock_run:
@@ -159,9 +141,7 @@ class TestEnsureChromiumInstalled:
 
     def test_raises_on_timeout(self, tmp_path):
         """Test raises RuntimeError when installation times out."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
 
             with patch("beacon_dl.browser.subprocess.run") as mock_run:
@@ -172,9 +152,7 @@ class TestEnsureChromiumInstalled:
 
     def test_raises_on_missing_playwright(self, tmp_path):
         """Test raises RuntimeError when playwright module not found."""
-        with patch(
-            "beacon_dl.browser.get_playwright_cache_dir"
-        ) as mock_cache:
+        with patch("beacon_dl.browser.get_playwright_cache_dir") as mock_cache:
             mock_cache.return_value = tmp_path
 
             with patch("beacon_dl.browser.subprocess.run") as mock_run:

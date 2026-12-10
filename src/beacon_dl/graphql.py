@@ -178,7 +178,10 @@ class BeaconGraphQL:
                 headers={"Content-Type": "application/json"},
             )
             response.raise_for_status()
-            data = response.json()
+            try:
+                data = response.json()
+            except ValueError as e:
+                raise GraphQLError(f"GraphQL response was not valid JSON: {e}") from e
         except httpx.HTTPStatusError as e:
             raise GraphQLError(
                 f"GraphQL request failed (HTTP {e.response.status_code})"
@@ -186,11 +189,22 @@ class BeaconGraphQL:
         except httpx.RequestError as e:
             raise GraphQLError(f"GraphQL request failed: {e}") from e
 
+        if not isinstance(data, dict):
+            raise GraphQLError(
+                f"GraphQL response was not a JSON object: {type(data).__name__}"
+            )
         # Check for GraphQL errors
         if "errors" in data:
             errors = data["errors"]
             error_msgs = [e.get("message", str(e)) for e in errors]
             raise GraphQLError(f"GraphQL errors: {', '.join(error_msgs)}")
+        # Normalize explicit nulls so callers can .get() without AttributeError.
+        if data.get("data") is None:
+            data["data"] = {}
+        if isinstance(data["data"], dict):
+            for key in ("Contents", "Collections", "search"):
+                if data["data"].get(key) is None and key in data["data"]:
+                    data["data"][key] = {}
 
         return data
 
@@ -265,11 +279,7 @@ class BeaconGraphQL:
                 ...
             }
         """
-        try:
-            collection_id = self._get_collection_id(collection_slug)
-        except (ValidationError, GraphQLError) as e:
-            console.print(f"[yellow]⚠️  {e}[/yellow]")
-            return None
+        collection_id = self._get_collection_id(collection_slug)
 
         # Note: Beacon API requires literal values in where clauses, not variables
         query = f"""
@@ -303,13 +313,9 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            docs = response.get("data", {}).get("Contents", {}).get("docs", [])
-            return docs[0] if docs else None
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return None
+        response = self._query(query)
+        docs = response.get("data", {}).get("Contents", {}).get("docs", [])
+        return docs[0] if docs else None
 
     def get_content_by_slug(self, slug: str) -> dict[str, Any] | None:
         """Get content metadata by URL slug.
@@ -359,13 +365,9 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            docs = response.get("data", {}).get("Contents", {}).get("docs", [])
-            return docs[0] if docs else None
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return None
+        response = self._query(query)
+        docs = response.get("data", {}).get("Contents", {}).get("docs", [])
+        return docs[0] if docs else None
 
     def get_series_episodes(
         self, collection_slug: str, episodic_only: bool = True, limit: int = 200
@@ -387,11 +389,7 @@ class BeaconGraphQL:
             >>> episodes[0]["title"]
             'C4 E001 | The Fall of Thjazi Fang'
         """
-        try:
-            collection_id = self._get_collection_id(collection_slug)
-        except (ValidationError, GraphQLError) as e:
-            console.print(f"[yellow]⚠️  {e}[/yellow]")
-            return []
+        collection_id = self._get_collection_id(collection_slug)
 
         # Build where clause for episodic_only filter
         episodic_filter = ""
@@ -426,12 +424,8 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            return response.get("data", {}).get("Contents", {}).get("docs", [])
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return []
+        response = self._query(query)
+        return response.get("data", {}).get("Contents", {}).get("docs", [])
 
     def list_collections(self, series_only: bool = True) -> list[dict[str, Any]]:
         """List all available collections/series.
@@ -468,12 +462,8 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            return response.get("data", {}).get("Collections", {}).get("docs", [])
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return []
+        response = self._query(query)
+        return response.get("data", {}).get("Collections", {}).get("docs", [])
 
     def get_collection_info(self, collection_slug: str) -> dict[str, Any] | None:
         """Get collection/series metadata.
@@ -489,11 +479,7 @@ class BeaconGraphQL:
             >>> print(f"{info['name']}: {info['itemCount']} episodes")
             'Campaign 4: 12 episodes'
         """
-        try:
-            collection_id = self._get_collection_id(collection_slug)
-        except (ValidationError, GraphQLError) as e:
-            console.print(f"[yellow]⚠️  {e}[/yellow]")
-            return None
+        collection_id = self._get_collection_id(collection_slug)
 
         query = f"""
         query GetCollection {{
@@ -510,12 +496,8 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            return response.get("data", {}).get("Collection")
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return None
+        response = self._query(query)
+        return response.get("data", {}).get("Collection")
 
     def search(
         self,
@@ -552,12 +534,8 @@ class BeaconGraphQL:
         args = [f'sort: "{sort}"', f"limit: {limit}", f"page: {page}"]
 
         if collection_slug:
-            try:
-                collection_id = self._get_collection_id(collection_slug)
-                args.append(f'collection: "{collection_id}"')
-            except (ValidationError, GraphQLError) as e:
-                console.print(f"[yellow]⚠️  {e}[/yellow]")
-                return {"docs": [], "totalDocs": 0, "page": 1, "totalPages": 0}
+            collection_id = self._get_collection_id(collection_slug)
+            args.append(f'collection: "{collection_id}"')
 
         if content_types:
             types_str = ", ".join(f'"{t}"' for t in content_types)
@@ -596,14 +574,10 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            return response.get("data", {}).get(
-                "search", {"docs": [], "totalDocs": 0, "page": 1, "totalPages": 0}
-            )
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL search failed: {e}[/yellow]")
-            return {"docs": [], "totalDocs": 0, "page": 1, "totalPages": 0}
+        response = self._query(query)
+        return response.get("data", {}).get(
+            "search", {"docs": [], "totalDocs": 0, "page": 1, "totalPages": 0}
+        )
 
     def get_latest_content(
         self,
@@ -659,12 +633,8 @@ class BeaconGraphQL:
         }}
         """
 
-        try:
-            response = self._query(query)
-            return response.get("data", {}).get("Contents", {}).get("docs", [])
-        except Exception as e:
-            console.print(f"[yellow]⚠️  GraphQL query failed: {e}[/yellow]")
-            return []
+        response = self._query(query)
+        return response.get("data", {}).get("Contents", {}).get("docs", [])
 
     def count_collection_items(self, collection_slug: str) -> int:
         """Get the number of items in a collection.
