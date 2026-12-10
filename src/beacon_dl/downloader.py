@@ -60,6 +60,14 @@ class BeaconDownloader:
             history_db_path: History DB (default: settings.history_db_path).
         """
         self.cookie_file = cookie_file
+        self.output_dir = (
+            Path(output_dir) if output_dir is not None else settings.download_path
+        )
+        if self.output_dir.exists() and not self.output_dir.is_dir():
+            raise ValidationError(f"Output path is not a directory: {self.output_dir}")
+        self.history_db_path = (
+            Path(history_db_path) if history_db_path is not None else None
+        )
         self.client = httpx.Client(
             timeout=DEFAULT_TIMEOUT,
             transport=DEFAULT_TRANSPORT,

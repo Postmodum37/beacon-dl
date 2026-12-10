@@ -77,7 +77,9 @@ class DownloadHistory:
                      --history-db-path), read at construction so CLI
                      overrides applied after import take effect.
         """
-        self.db_path = db_path or Path(self.DB_FILENAME)
+        self.db_path = (
+            Path(db_path) if db_path is not None else settings.history_db_path
+        )
         self._init_db()
 
     @staticmethod

@@ -150,6 +150,41 @@ class Settings(BaseSettings):
         default=Path(".beacon-dl-history.db"), validation_alias="HISTORY_DB_PATH"
     )
 
+    @field_validator("download_path", mode="before")
+    @classmethod
+    def validate_download_path(cls, v: object) -> Path:
+        """Accept a not-yet-existing dir; reject an existing non-directory."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.exists() and not path.is_dir():
+            raise ValueError(
+                f'Invalid download path: "{path}". Path is not a directory.'
+            )
+        return path
+
+    @field_validator("cookie_path", mode="before")
+    @classmethod
+    def validate_cookie_path(cls, v: object) -> Path:
+        """Cookie file must be a .txt file; it need not exist yet."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.suffix != ".txt" or not path.name:
+            raise ValueError(
+                f'Invalid cookie filename: "{path.name}". Filename must end with ".txt" suffix.'
+            )
+        return path
+
+    @field_validator("history_db_path", mode="before")
+    @classmethod
+    def validate_history_db_path(cls, v: object) -> Path:
+        """History DB must end in .db; it need not exist yet."""
+        path = Path(str(v)) if not isinstance(v, Path) else v
+        if path.suffix != ".db" or not path.name:
+            raise ValueError(
+                f'Invalid history database filename: "{path.name}". '
+                'Filename must end with ".db" suffix.'
+            )
+        return path
+
+
 settings = Settings()
 
 
