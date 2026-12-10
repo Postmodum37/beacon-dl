@@ -14,6 +14,8 @@ from pathlib import Path
 
 from rich.console import Console
 
+from .config import settings
+
 console = Console()
 
 
@@ -70,8 +72,10 @@ class DownloadHistory:
         """Initialize download history.
 
         Args:
-            db_path: Path to database file. Defaults to .beacon-dl-history.db
-                     in current working directory.
+            db_path: Path to database file. Defaults to
+                     settings.history_db_path (env HISTORY_DB_PATH or CLI
+                     --history-db-path), read at construction so CLI
+                     overrides applied after import take effect.
         """
         self.db_path = db_path or Path(self.DB_FILENAME)
         self._init_db()
@@ -100,7 +104,8 @@ class DownloadHistory:
         )
 
     def _init_db(self) -> None:
-        """Initialize database schema."""
+        """Initialize database schema, creating the parent dir at point of use."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(_get_connection(self.db_path)) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS downloads (
@@ -170,7 +175,8 @@ class DownloadHistory:
         """
         with closing(_get_connection(self.db_path)) as conn:
             cursor = conn.execute(
-                "SELECT * FROM downloads WHERE filename = ?", (filename,)
+                "SELECT * FROM downloads WHERE filename = ? OR filename = ?",
+                (filename, Path(filename).name),
             )
             row = cursor.fetchone()
             return self._row_to_record(row) if row else None

@@ -110,12 +110,39 @@ beacon-dl
 
 ## Configuration
 
+Settings can be set via environment variables or a `.env` file.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `BEACON_USERNAME` | - | Account email |
 | `BEACON_PASSWORD` | - | Account password |
 | `PREFERRED_RESOLUTION` | 1080p | Quality (720p, 1080p, 2160p) |
 | `CONTAINER_FORMAT` | mkv | Output format (mkv, mp4) |
+| `SOURCE_TYPE` | WEB-DL | Source tag for scene-style naming |
+| `RELEASE_GROUP` | Pawsty | Release group tag for scene-style naming |
+| `DOWNLOAD_PATH` | `.` | Download directory; created at point of use if missing |
+| `COOKIE_PATH` | `beacon_cookies.txt` | Cookie file path (must end in `.txt`) |
+| `HISTORY_DB_PATH` | `.beacon-dl-history.db` | History database path (must end in `.db`) |
+| `DEBUG` | false | Verbose output |
+
+Missing target directories do not fail at import time: `--help` and listing
+commands work before `DOWNLOAD_PATH` exists, and parents are created at
+point of use. Invalid values (wrong suffix, existing file as download dir)
+still fail settings validation.
+
+CLI overrides (validated, root or after a subcommand):
+
+| Option | Overrides | Applies to |
+|--------|-----------|------------|
+| `-c`, `--cookie-path` | `COOKIE_PATH` | all commands that authenticate |
+| `-o`, `--output-dir` | `DOWNLOAD_PATH` | `download`, `batch-download` |
+| `--history-db-path` | `HISTORY_DB_PATH` | download/history/verify/clear-history/rename/info/batch-download/check-new/config |
+
+```bash
+beacon-dl -c /data/beacon_cookies.txt -o /downloads https://beacon.tv/content/c4-e007
+beacon-dl download -c /data/beacon_cookies.txt -o /downloads https://beacon.tv/content/c4-e007
+beacon-dl --history-db-path /data/.beacon-dl-history.db history
+```
 
 ## Output Format
 
@@ -125,9 +152,19 @@ Critical.Role.S04E07.Episode.Title.1080p.WEB-DL.AAC2.0.H.264.mkv
 
 ## Docker
 
+The image runs as a non-root user, with `DOWNLOAD_PATH=/downloads`,
+`COOKIE_PATH=/data/beacon_cookies.txt`, and
+`HISTORY_DB_PATH=/data/.beacon-dl-history.db` preset.
+
+On Linux, host `./downloads` and `./data` must be writable by the container
+user (bind mounts shadow the image-owned directories).
+
 ```bash
 docker build -t beacon-dl .
-docker run --rm -e BEACON_USERNAME=... -e BEACON_PASSWORD=... -v $(pwd):/app beacon-dl
+docker run --rm \
+  -e BEACON_USERNAME=... -e BEACON_PASSWORD=... \
+  -v ./downloads:/downloads -v ./data:/data \
+  beacon-dl
 ```
 
 ## Development
